@@ -1,98 +1,79 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Smart Desktop Cleaner</title>
+    <title>Smart File Operator - AI Content Optimizer</title>
   </head>
   <body>
     <div id="app">
+      <!-- コントロールパネル (左側) -->
       <div class="dashboard glass-panel">
         <div class="dashboard-header">
-          <h1>Smart Desktop</h1>
-          <p>AI-Powered Workspace Optimizer</p>
-        </div>
-        
-        <div class="score-cards">
-          <div class="score-card" id="clutter-card">
-            <div class="score-info">
-              <h3>デスクトップの散らかり度</h3>
-            </div>
-            <div class="score-value bad" id="clutter-score">98<span>%</span></div>
-          </div>
-          
-          <div class="score-card" id="load-card">
-            <div class="score-info">
-              <h3>PC負荷スコア</h3>
-            </div>
-            <div class="score-value bad" id="load-score">85<span>%</span></div>
-          </div>
-
-          <div class="score-card" id="time-card">
-            <div class="score-info">
-              <h3>ファイル探索時間（推定）</h3>
-            </div>
-            <div class="score-value bad" id="time-score">45<span>秒/回</span></div>
-          </div>
+          <h1>Smart File Operator</h1>
+          <p>AI-Powered Content Optimizer</p>
         </div>
 
+        <!-- APIキー入力 -->
         <div class="api-key-container">
           <input type="password" id="api-key-input" placeholder="Groq API Key (空欄でデモモード)" class="api-input">
           <a href="https://console.groq.com/keys" target="_blank" class="api-help">取得方法 (空欄なら設定不要で動きます)</a>
         </div>
 
-        <div class="folder-picker-container">
-          <label for="folder-input" class="folder-btn">
-            📁 対象フォルダを選択
-          </label>
-          <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
-          <p id="folder-status">フォルダを選択して開始</p>
+        <!-- ファイル選択 / ドロップゾーン -->
+        <div class="file-picker-container">
+          <div id="drop-zone" class="drop-zone">
+            <span>📄 ファイルをドラッグ＆ドロップ<br>または</span>
+            <label for="file-input" class="file-btn">ファイルを選択</label>
+            <input type="file" id="file-input" style="display: none;">
+          </div>
+          <p id="file-status">ファイルが選択されていません</p>
         </div>
 
-        <button id="cleanup-btn" class="cleanup-btn" disabled>
-          ✨ Auto Clean Up
-        </button>
+        <!-- AIへの指示入力 -->
+        <div class="prompt-container">
+          <label for="prompt-input" class="section-label">🤖 AIへの指示</label>
+          <textarea id="prompt-input" class="prompt-input" placeholder="例: コードを最適化して、可読性を高めてください。/ 文章の誤字脱字を修正してください。"></textarea>
+          
+          <!-- プリセットボタン -->
+          <div class="presets">
+            <button class="preset-btn" data-prompt="コードのリファクタリングと最適化を行ってください。冗長な処理を削り、可読性を向上させてください。">⚡ コード最適化</button>
+            <button class="preset-btn" data-prompt="文章の誤字脱字、送り仮名、日本語の不自然な表現を校正・修正してください。">📝 誤字・校正</button>
+            <button class="preset-btn" data-prompt="このドキュメントの要点を整理し、箇条書きで分かりやすく要約してください。">📖 内容の要約</button>
+            <button class="preset-btn" data-prompt="文章の内容を自然な英語に翻訳してください。技術的なニュアンスも維持してください。">🌐 英語へ翻訳</button>
+          </div>
+        </div>
+
+        <!-- アクションボタン -->
+        <div class="action-buttons">
+          <button id="process-btn" class="process-btn" disabled>
+            ⚡ Process Content
+          </button>
+          <button id="download-btn" class="download-btn" disabled>
+            💾 Apply & Download
+          </button>
+        </div>
       </div>
 
-      <div class="desktop-area glass-panel">
+      <!-- エディタプレビュー領域 (右側) -->
+      <div class="editor-area glass-panel">
         <!-- AI Loading Overlay -->
         <div id="ai-loading" class="ai-loading-overlay">
           <div class="spinner"></div>
-          <p>🤖 AIがファイルの意味を分析中...</p>
+          <p id="loading-text">🤖 AIがコンテンツを処理中...</p>
         </div>
 
-        <div class="icons-container" id="desktop-icons"></div>
-        <div class="smart-folders" id="smart-folders">
-          <div class="smart-folder" id="folder-docs">
-            <img src="https://cdn-icons-png.flaticon.com/512/3767/3767084.png" alt="Documents">
-            <span>Documents</span>
+        <!-- スプリットビュー -->
+        <div class="split-view">
+          <div class="editor-pane">
+            <div class="pane-header">Original File (Before)</div>
+            <textarea id="before-text" class="editor-textarea" readonly placeholder="ファイルを選択すると、ここに元の内容が表示されます。"></textarea>
           </div>
-          <div class="smart-folder" id="folder-images">
-            <img src="https://cdn-icons-png.flaticon.com/512/3342/3342137.png" alt="Images">
-            <span>Images</span>
-          </div>
-          <div class="smart-folder" id="folder-projects">
-            <img src="https://cdn-icons-png.flaticon.com/512/716/716665.png" alt="Projects">
-            <span>Projects</span>
-          </div>
-          <div class="smart-folder" id="folder-others">
-            <img src="https://cdn-icons-png.flaticon.com/512/709/709699.png" alt="Others">
-            <span>Others</span>
+          <div class="editor-pane">
+            <div class="pane-header">AI Preview (After)</div>
+            <textarea id="after-text" class="editor-textarea" readonly placeholder="AI処理が完了すると、ここに結果が表示されます。"></textarea>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- Folder Contents Modal -->
-    <div id="folder-modal" class="modal-overlay">
-      <div class="modal-content glass-panel">
-        <div class="modal-header">
-          <h2 id="modal-title">Folder Name</h2>
-          <button id="close-modal" class="close-btn">&times;</button>
-        </div>
-        <ul id="modal-file-list" class="file-list">
-          <!-- Files will be injected here -->
-        </ul>
       </div>
     </div>
 
