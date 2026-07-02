@@ -3,12 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "main": "electron-main.cjs",
+  "files": [
+    "dist/**/*",
+    "electron-main.cjs",
+    "preload.cjs"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .\"",
+    "dist": "vite build && electron-packager . SmartFileOperator --platform=win32 --arch=x64 --out=dist-electron --overwrite"
   },
   "devDependencies": {
-    "vite": "^8.0.12"
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.1",
+    "electron-packager": "^17.1.2",
+    "vite": "^8.0.12",
+    "wait-on": "^8.0.2"
   }
 }

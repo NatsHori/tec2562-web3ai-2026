@@ -1,137 +1,431 @@
 import './style.css'
 
-// initial state setup removed the random icons array
-
-const MAX_ICONS = 60;
-const container = document.getElementById('desktop-icons');
-const cleanupBtn = document.getElementById('cleanup-btn');
-const smartFolders = document.getElementById('smart-folders');
+// HTML要素の取得
+const apiKeyInput = document.getElementById('api-key-input');
 const folderInput = document.getElementById('folder-input');
-const folderStatus = document.getElementById('folder-status');
+const fileStatus = document.getElementById('file-status');
+const fileListBox = document.getElementById('file-list');
+const promptInput = document.getElementById('prompt-input');
+const processBtn = document.getElementById('process-btn');
+const organizeBtn = document.getElementById('organize-btn');
+const applyPhysBtn = document.getElementById('apply-phys-btn');
+const downloadBtn = document.getElementById('download-btn');
+const aiLoading = document.getElementById('ai-loading');
+const loadingText = document.getElementById('loading-text');
+const beforeText = document.getElementById('before-text');
+const afterText = document.getElementById('after-text');
+const presetBtns = document.querySelectorAll('.preset-btn');
 
-const modal = document.getElementById('folder-modal');
-const modalTitle = document.getElementById('modal-title');
-const modalFileList = document.getElementById('modal-file-list');
-const closeModalBtn = document.getElementById('close-modal');
+// 状態管理
+const isElectron = typeof window.electronAPI !== 'undefined';
+let currentFolderPath = ''; // 現在選択されているフォルダの絶対パス (Electron専用)
+let allFiles = [];          // 読み込まれたテキストファイル一覧
+let selectedFile = null;      // 現在選択中のファイルオブジェクト
+let fileContent = '';        // 選択中ファイルの中身（Before）
+let processedContent = '';     // AI処理後の結果（After）
+let organizeMapping = null;   // AIが決めたフォルダ振り分け設定 [ { filename, folder } ]
 
-let isCleaned = false;
-let icons = [];
-let folderContents = {
-  docs: [],
-  images: [],
-  projects: [],
-  others: []
-};
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Determine category based on extension
-function getCategoryAndIcon(filename) {
-  const ext = filename.split('.').pop().toLowerCase();
+// ── ファイルリスト（エクスプローラー）の描画 ────────────────────
+function renderFileList() {
+  fileListBox.innerHTML = '';
   
-  const docs = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv'];
-  const images = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'];
-  const projects = ['js', 'ts', 'html', 'css', 'json', 'md', 'fig', 'zip', 'py'];
-  
-  if (docs.includes(ext)) return { category: 'docs', icon: 'https://cdn-icons-png.flaticon.com/512/3767/3767084.png' };
-  if (images.includes(ext)) return { category: 'images', icon: 'https://cdn-icons-png.flaticon.com/512/3342/3342137.png' };
-  if (projects.includes(ext)) return { category: 'projects', icon: 'https://cdn-icons-png.flaticon.com/512/716/716665.png' };
-  
-  return { category: 'others', icon: 'https://cdn-icons-png.flaticon.com/512/709/709699.png' };
+  if (allFiles.length === 0) {
+    fileListBox.innerHTML = '<div class="empty-list-text">フォルダ内に読み込み可能なテキストファイル（.txt, .js, .md等）がありません。</div>';
+    return;
+  }
+
+  allFiles.forEach((file, index) => {
+    const el = document.createElement('div');
+    el.className = 'file-item';
+    
+    // 表示用に親フォルダ名を除いて表示
+    let displayPath = file.relativePath || file.name;
+    
+    el.textContent = displayPath;
+    el.dataset.index = index;
+
+    if (selectedFile && (selectedFile.relativePath || selectedFile.name) === (file.relativePath || file.name)) {
+      el.classList.add('active');
+    }
+
+    el.addEventListener('click', () => {
+      document.querySelectorAll('.file-item').forEach(item => item.classList.remove('active'));
+      el.classList.add('active');
+      loadSelectedFile(file);
+    });
+
+    fileListBox.appendChild(el);
+  });
 }
 
-function renderIcons(files) {
-  container.innerHTML = '';
-  icons = [];
+// ── 選択されたファイル内容の読み込み ──────────────────────────
+function loadSelectedFile(file) {
+  selectedFile = file;
   
-  // Reset contents
-  folderContents = { docs: [], images: [], projects: [], others: [] };
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    fileContent = e.target.result;
+    beforeText.value = fileContent;
+    processBtn.disabled = false;
+    downloadBtn.disabled = true;
+    afterText.value = '';
+    processedContent = '';
+    organizeMapping = null;
+    applyPhysBtn.disabled = true;
+  };
   
-  const displayCount = Math.min(files.length, MAX_ICONS);
-  
-  for (let i = 0; i < displayCount; i++) {
-    const file = files[i];
-    const { category, icon } = getCategoryAndIcon(file.name);
-    
-    const el = document.createElement('div');
-    el.className = 'desktop-icon';
-    el.innerHTML = `
-      <img src="${icon}" draggable="false">
-      <span>${file.name}</span>
-    `;
-    
-    const left = 5 + Math.random() * 80;
-    const top = 5 + Math.random() * 80;
-    
-    el.style.left = `${left}%`;
-    el.style.top = `${top}%`;
-    
-    el.dataset.category = category;
-    
-    container.appendChild(el);
-    icons.push(el);
+  if (file instanceof File) {
+    reader.readAsText(file);
   }
 }
 
-folderInput.addEventListener('change', (e) => {
-  const files = e.target.files;
-  if (files.length === 0) return;
+// ── フォルダ選択・読み込み処理 ────────────────────────────────
+const hiddenFolderInput = document.getElementById('folder-input');
+
+function processSelectedFiles(filesList) {
+  const allowedExts = new Set(['txt', 'md', 'js', 'ts', 'html', 'css', 'json', 'py', 'csv', 'yaml', 'yml', 'config', 'ini', 'sql', 'xml', 'sh', 'bat']);
   
-  folderStatus.textContent = `${files.length}個のファイルを読み込みました`;
-  cleanupBtn.disabled = false;
-  isCleaned = false;
-  
-  renderIcons(Array.from(files));
+  allFiles = filesList.filter(file => {
+    const ext = file.name.split('.').pop().toLowerCase();
+    return allowedExts.has(ext) || file.type.startsWith('text/');
+  });
+
+  allFiles.forEach(file => {
+    let relPath = file.webkitRelativePath || file.name;
+    const parts = relPath.split('/');
+    if (parts.length > 1) {
+      file.relativePath = parts.slice(1).join('/');
+    } else {
+      file.relativePath = file.name;
+    }
+  });
+
+  selectedFile = null;
+  fileContent = '';
+  processedContent = '';
+  beforeText.value = '';
+  afterText.value = '';
+  processBtn.disabled = true;
+  organizeBtn.disabled = allFiles.length === 0;
+  applyPhysBtn.disabled = true;
+  downloadBtn.disabled = true;
+
+  if (allFiles.length === 0) {
+    fileStatus.textContent = "テキストファイルが見つかりません";
+    fileListBox.innerHTML = '<div class="empty-list-text">フォルダ内に読み込み可能なテキストファイルがありませんでした。</div>';
+    return;
+  }
+
+  fileStatus.textContent = `📁 ${allFiles.length}個のファイルを読み込みました`;
+  renderFileList();
+}
+
+document.querySelector('.folder-btn').addEventListener('click', async (e) => {
+  if (isElectron) {
+    try {
+      const result = await window.electronAPI.selectFolder();
+      if (result) {
+        currentFolderPath = result.folderPath;
+        hiddenFolderInput.click();
+      }
+    } catch (err) {
+      console.error('Electron folder selection failed:', err);
+      hiddenFolderInput.click();
+    }
+  } else {
+    hiddenFolderInput.click();
+  }
 });
 
-const folderElements = {
-  docs: document.getElementById('folder-docs'),
-  images: document.getElementById('folder-images'),
-  projects: document.getElementById('folder-projects'),
-  others: document.getElementById('folder-others')
-};
+hiddenFolderInput.addEventListener('change', (e) => {
+  const files = Array.from(e.target.files);
+  if (files.length > 0) {
+    processSelectedFiles(files);
+  }
+});
 
-async function analyzeFilesWithAI(filesList, apiKey) {
-  // --- DEMO MODE (Fallback / Empty Key) ---
+// ── プリセットボタン イベント登録 ───────────────────────────
+presetBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    promptInput.value = btn.dataset.prompt;
+    promptInput.focus();
+  });
+});
+
+// ── ① AI処理実行 (ファイル中身編集) ──────────────────────────
+processBtn.addEventListener('click', async () => {
+  if (!selectedFile || !fileContent) return;
+  
+  const apiKey = apiKeyInput.value.trim();
+  const instruction = promptInput.value.trim() || 'コンテンツの最適化を行ってください。';
+  
+  processBtn.disabled = true;
+  downloadBtn.disabled = true;
+  aiLoading.classList.add('visible');
+  loadingText.textContent = '🤖 AIがコンテンツを処理中...';
+  
+  try {
+    const result = await analyzeContentWithAI(selectedFile.name, fileContent, instruction, apiKey);
+    processedContent = result;
+    afterText.value = processedContent;
+    downloadBtn.disabled = false;
+    organizeMapping = null;
+    applyPhysBtn.disabled = true;
+  } catch (err) {
+    console.error(err);
+    alert('AIの処理に失敗しました: ' + err.message);
+  } finally {
+    aiLoading.classList.remove('visible');
+    processBtn.disabled = false;
+  }
+});
+
+// ── ② AIフォルダ自動振り分け判断 (Analyze & Organize) ─────────
+organizeBtn.addEventListener('click', async () => {
+  if (allFiles.length === 0) return;
+  
+  const apiKey = apiKeyInput.value.trim();
+  
+  organizeBtn.disabled = true;
+  aiLoading.classList.add('visible');
+  loadingText.textContent = '📁 AIがファイル名一覧から最適なフォルダ分けを判断中...';
+  
+  try {
+    const filenames = allFiles.map(f => f.relativePath || f.name);
+    const result = await askAIToOrganize(filenames, apiKey);
+    
+    processedContent = JSON.stringify(result, null, 2);
+    afterText.value = processedContent;
+    
+    organizeMapping = result;
+    downloadBtn.disabled = false;
+    
+    if (isElectron && currentFolderPath) {
+      applyPhysBtn.disabled = false;
+    }
+  } catch (err) {
+    console.error(err);
+    alert('自動振り分け判断に失敗しました: ' + err.message);
+  } finally {
+    aiLoading.classList.remove('visible');
+    organizeBtn.disabled = false;
+  }
+});
+
+// ── ③ 実フォルダの物理整理実行 (Apply Physical Organize) ───────
+applyPhysBtn.addEventListener('click', async () => {
+  if (!organizeMapping || !currentFolderPath || !isElectron) return;
+  
+  const confirmOrganize = confirm(`警告: 選択されたフォルダ\n"${currentFolderPath}"\n内のファイルを、AIの振り分けルールに従って実際に移動（フォルダ整理）します。よろしいですか？`);
+  if (!confirmOrganize) return;
+  
+  applyPhysBtn.disabled = true;
+  aiLoading.classList.add('visible');
+  loadingText.textContent = '⚙️ PC内のフォルダを自動整理（ファイル移動）中...';
+  
+  try {
+    const result = await window.electronAPI.organizeFiles(currentFolderPath, organizeMapping);
+    if (result && result.success) {
+      alert('フォルダの物理的な自動整理が完了しました！');
+      
+      const scanResult = await window.electronAPI.scanFolder(currentFolderPath);
+      if (scanResult && scanResult.files) {
+        allFiles = scanResult.files;
+        allFiles.forEach(file => {
+          file.relativePath = file.relativePath || file.name;
+        });
+        
+        selectedFile = null;
+        fileContent = '';
+        processedContent = '';
+        beforeText.value = 'フォルダの整理が完了しました。ファイルが移動されています。';
+        afterText.value = '';
+        processBtn.disabled = true;
+        organizeBtn.disabled = allFiles.length === 0;
+        applyPhysBtn.disabled = true;
+        downloadBtn.disabled = true;
+        
+        renderFileList();
+      }
+    } else {
+      alert('整理中にエラーが発生しました: ' + (result.error || '不明なエラー'));
+    }
+  } catch (err) {
+    console.error(err);
+    alert('物理整理処理に失敗しました: ' + err.message);
+  } finally {
+    aiLoading.classList.remove('visible');
+    applyPhysBtn.disabled = false;
+  }
+});
+
+// ── 保存・ダウンロード ──────────────────────────────────────
+downloadBtn.addEventListener('click', () => {
+  if (!processedContent) return;
+  
+  const blob = new Blob([processedContent], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  
+  a.href = url;
+  if (organizeMapping) {
+    a.download = 'organize_rules.json';
+  } else if (selectedFile) {
+    a.download = 'edited_' + selectedFile.name;
+  } else {
+    a.download = 'ai_output.txt';
+  }
+  
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+
+// ── AI分析＆プロンプト最適化 ──────────────────────────────────
+async function analyzeContentWithAI(filename, content, instruction, apiKey) {
   if (!apiKey || apiKey.toLowerCase() === 'demo') {
     return new Promise(resolve => setTimeout(() => {
-      resolve(filesList.map(f => {
-        const name = f.name.toLowerCase();
-        const ext = name.split('.').pop();
-        let cat = 'others', sub = '';
-        
-        // 擬似的なAI意味論的分類ロジック
-        if (['pdf', 'doc', 'docx', 'txt', 'csv'].includes(ext) || name.includes('企画') || name.includes('設計') || name.includes('議事録')) {
-          cat = 'docs';
-          sub = name.includes('企画') ? '企画プロジェクト' : (name.includes('設計') ? 'システム設計' : '各種ドキュメント');
-        } else if (['png', 'jpg', 'jpeg', 'gif', 'svg'].includes(ext) || name.includes('写真') || name.includes('旅行') || name.includes('logo')) {
-          cat = 'images';
-          sub = (name.includes('旅行') || name.includes('沖縄')) ? '旅行の思い出' : 'デザイン素材集';
-        } else if (['js', 'html', 'css', 'ts', 'json'].includes(ext) || name.includes('src') || name.includes('app')) {
-          cat = 'projects';
-          sub = 'フロントエンド開発';
-        } else {
-          cat = 'others';
-          sub = 'その他';
-        }
-        return { filename: f.name, category: cat, subfolder: sub };
+      if (instruction.includes('要約')) {
+        resolve(`【デモ要約結果 - ${filename}】\n\n・ファイルの読み込みと表示が完了しました。\n・指示に従って、AIがファイルの要約を箇条書きで生成します。\n・元のファイルサイズ: ${(content.length / 1024).toFixed(3)} KB / 文字数: ${content.length}文字。`);
+      } else if (instruction.includes('翻訳') || instruction.includes('英語')) {
+        resolve(`// Demo Translation of ${filename}\n// Instruction: ${instruction}\n\n[Translation Preview]\nThis is a mock translation result in demo mode.\nPlease provide your actual Groq API Key to test live translations with llama-3.3.`);
+      } else if (instruction.includes('校正') || instruction.includes('誤字')) {
+        resolve(`// デモ校正済み - ${filename}\n\n${content.replace(/です/g, 'です(校正済)')}`);
+      } else {
+        resolve(`/* Optimized by AI (Demo Mode) */\n/* File: ${filename} */\n/* Instruction: ${instruction} */\n\n${content}`);
+      }
+    }, 2000));
+  }
+  
+  return await callGroqAPIWithRetry(filename, content, instruction, apiKey);
+}
+
+// ── AI自動振り分け判断ロジック ──────────────────────────────
+async function askAIToOrganize(filenames, apiKey) {
+  if (!apiKey || apiKey.toLowerCase() === 'demo') {
+    return new Promise(resolve => setTimeout(() => {
+      resolve(filenames.map(name => {
+        const ext = name.split('.').pop().toLowerCase();
+        let folder = 'Others';
+        if (['js', 'ts', 'html', 'css', 'json'].includes(ext)) folder = 'SourceCodes';
+        else if (['txt', 'md', 'pdf', 'csv'].includes(ext)) folder = 'Documents';
+        else if (['png', 'jpg', 'jpeg', 'gif', 'svg'].includes(ext)) folder = 'Images';
+        return { filename: name, folder: folder };
       }));
-    }, 2500)); // 2.5秒間の「考えているフリ」
+    }, 2000));
   }
 
-  // --- REAL AI MODE (Groq API via Vite Proxy) ---
-  const filenames = filesList.map(f => f.name);
-  const prompt = `You are a smart desktop assistant. I have these files:
+  const prompt = `You are a smart file organizer.
+Below is the list of relative file paths loaded from a folder:
 ${JSON.stringify(filenames)}
 
-Categorize each file into one of these categories: 'docs', 'images', 'projects', or 'others'.
-Also, group semantically related files by giving them the exact same 'subfolder' name in Japanese (e.g., "沖縄旅行", "確定申告", "UIデザイン"). If a file doesn't relate to any others, leave 'subfolder' as an empty string "".
+Please analyze these file names and paths, and determine the optimal subfolder structure to categorize them.
+Create logical categories (e.g., "Documents", "Images", "SourceCodes", "Styles", "Scripts", "Archive", "Config" etc.) depending on the extensions and names of the files.
 
-Respond ONLY with a JSON array of objects in this exact format, with no markdown code blocks and no other text:
+CRITICAL RULES:
+- Categorize EVERY file in the list. Do not omit any.
+- The "filename" in the output must match the input file path EXACTLY.
+- The "folder" must be a clean, simple folder name in English (e.g., "Documents", "Images", "Projects" etc.).
+
+Respond ONLY with a JSON array of objects in this exact format, with no markdown code blocks and no other conversational text:
 [
-  {"filename": "...", "category": "...", "subfolder": "..."}
+  {"filename": "...", "folder": "..."}
 ]`;
 
-  const url = `/api/groq/chat/completions`;
-  const response = await fetch(url, {
+  for (let attempt = 0; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(`https://api.groq.com/openai/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages: [{ role: 'user', content: prompt }]
+        })
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error?.message || 'API Request failed');
+      }
+
+      const data = await response.json();
+      let text = data.choices[0].message.content.trim();
+      
+      if (text.startsWith('```')) {
+        text = text.replace(/^```[a-zA-Z0-9]*\n/, '').replace(/\n```$/, '').trim();
+      }
+      
+      return JSON.parse(text);
+    } catch (err) {
+      const isRateLimit = /rate limit/i.test(err.message);
+      if (!isRateLimit || attempt >= 3) {
+        throw err;
+      }
+      
+      const waitSec = parseGroqWaitSeconds(err.message);
+      const countdown = Math.ceil(waitSec) + 2;
+      for (let s = countdown; s > 0; s--) {
+        loadingText.textContent = `⏳ レート制限中... ${s}秒後にリトライ (試行${attempt + 1}/3)`;
+        await sleep(1000);
+      }
+    }
+  }
+}
+
+// ── レート制限カウントダウン付きリトライ ───────────────────────
+async function callGroqAPIWithRetry(filename, content, instruction, apiKey, maxRetries = 3) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await callGroqAPI(filename, content, instruction, apiKey);
+    } catch (err) {
+      const isRateLimit = /rate limit/i.test(err.message);
+      if (!isRateLimit || attempt >= maxRetries) {
+        throw err;
+      }
+      
+      const waitSec = parseGroqWaitSeconds(err.message);
+      if (waitSec > 60) {
+        const waitMin = Math.ceil(waitSec / 60);
+        throw new Error(`本日の無料トークン上限に達しました。約${waitMin}分後に再度お試しください。`);
+      }
+      
+      const countdown = Math.ceil(waitSec) + 2;
+      for (let s = countdown; s > 0; s--) {
+        loadingText.textContent = `⏳ レート制限中... ${s}秒後にリトライ (試行${attempt + 1}/${maxRetries})`;
+        await sleep(1000);
+      }
+    }
+  }
+}
+
+// ── Groq API コール ──────────────────────────────────────────
+async function callGroqAPI(filename, content, instruction, apiKey) {
+  if (!/^[\x20-\x7E]+$/.test(apiKey)) {
+    throw new Error('APIキーに無効な文字が含まれています。');
+  }
+
+  const prompt = `You are a professional file editor, code translator and content optimizer.
+Below is the raw content of the file named "${filename}".
+
+=== FILE CONTENT START ===
+${content}
+=== FILE CONTENT END ===
+
+The user wants to perform the following action on this file:
+"${instruction}"
+
+CRITICAL RULES:
+- Perform the requested operation accurately.
+- Return ONLY the updated file content. Do NOT wrap it in markdown code blocks (like \`\`\`js or \`\`\`text), do NOT add any conversational introduction, notes, markdown formatting, explanations, or warnings.
+- The output must be a direct drop-in replacement for the original file content.`;
+
+  const response = await fetch(`https://api.groq.com/openai/v1/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -142,204 +436,27 @@ Respond ONLY with a JSON array of objects in this exact format, with no markdown
       messages: [{ role: 'user', content: prompt }]
     })
   });
-  
+
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    const errMsg = errData.error?.message || 'API Request failed';
-    throw new Error(errMsg);
+    throw new Error(errData.error?.message || 'API Request failed');
   }
-  
+
   const data = await response.json();
   let text = data.choices[0].message.content;
-  text = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  return JSON.parse(text);
-}
-
-// Cleanup Animation Logic
-cleanupBtn.addEventListener('click', async () => {
-  if (isCleaned) return;
   
-  const apiKey = document.getElementById('api-key-input').value.trim();
-  // 以前は空欄チェックで弾いていたが、今は空欄ならデモモードで進むのでチェック不要
-  
-  isCleaned = true;
-  cleanupBtn.disabled = true;
-  cleanupBtn.innerHTML = '🤖 Analyzing...';
-  
-  const aiLoading = document.getElementById('ai-loading');
-  aiLoading.classList.add('visible');
-
-  try {
-    const rawFiles = icons.map(iconEl => ({ name: iconEl.querySelector('span').textContent, el: iconEl }));
-    const aiResults = await analyzeFilesWithAI(rawFiles, apiKey);
-    
-    // Update categories and folderContents based on AI result
-    folderContents = { docs: [], images: [], projects: [], others: [] };
-    
-    aiResults.forEach(result => {
-      const iconElObj = rawFiles.find(f => f.name === result.filename);
-      if (iconElObj) {
-        const el = iconElObj.el;
-        const category = ['docs', 'images', 'projects'].includes(result.category) ? result.category : 'others';
-        el.dataset.category = category; // Update dataset for animation
-        
-        folderContents[category].push({
-          name: result.filename,
-          icon: el.querySelector('img').src,
-          subfolder: result.subfolder || ''
-        });
-      }
-    });
-
-    aiLoading.classList.remove('visible');
-    cleanupBtn.innerHTML = '🧹 Cleaning...';
-    
-    smartFolders.classList.add('visible');
-
-    const containerRect = container.getBoundingClientRect();
-
-    // Animate icons
-    icons.forEach((icon, index) => {
-      setTimeout(() => {
-        const category = icon.dataset.category;
-        const targetFolder = folderElements[category];
-        
-        const iconRect = icon.getBoundingClientRect();
-        const folderRect = targetFolder.getBoundingClientRect();
-        
-        const tx = folderRect.left - iconRect.left + (folderRect.width / 2) - (iconRect.width / 2);
-        const ty = folderRect.top - iconRect.top + (folderRect.height / 2) - (iconRect.height / 2);
-        
-        icon.style.setProperty('--tx', `${tx}px`);
-        icon.style.setProperty('--ty', `${ty}px`);
-        icon.classList.add('animating');
-        
-        // Highlight folder
-        setTimeout(() => {
-          targetFolder.classList.add('highlight');
-          setTimeout(() => targetFolder.classList.remove('highlight'), 200);
-        }, 700);
-        
-      }, index * 40); // stagger effect
-    });
-
-    // Update Scores progressively
-    setTimeout(updateScores, 1500);
-
-  } catch (err) {
-    console.error(err);
-    aiLoading.classList.remove('visible');
-    alert('AIの分析に失敗しました: ' + err.message);
-    isCleaned = false;
-    cleanupBtn.disabled = false;
-    cleanupBtn.innerHTML = '✨ Auto Clean Up';
-  }
-});
-
-function updateScores() {
-  const clutterScore = document.getElementById('clutter-score');
-  const loadScore = document.getElementById('load-score');
-  const timeScore = document.getElementById('time-score');
-
-  let clutter = 98;
-  let load = 85;
-  let time = 45;
-
-  const interval = setInterval(() => {
-    if (clutter > 5) clutter -= 3;
-    if (load > 12) load -= 2;
-    if (time > 2) time -= 1;
-
-    clutterScore.innerHTML = `${Math.max(5, clutter)}<span>%</span>`;
-    loadScore.innerHTML = `${Math.max(12, load)}<span>%</span>`;
-    timeScore.innerHTML = `${Math.max(2, time)}<span>秒/回</span>`;
-
-    if (clutter <= 5 && load <= 12 && time <= 2) {
-      clearInterval(interval);
-      clutterScore.className = 'score-value good';
-      loadScore.className = 'score-value good';
-      timeScore.className = 'score-value good';
-      
-      document.getElementById('clutter-card').classList.add('improved');
-      document.getElementById('load-card').classList.add('improved');
-      document.getElementById('time-card').classList.add('improved');
-      
-      cleanupBtn.innerHTML = '✨ Optimized!';
-      cleanupBtn.style.background = 'var(--success-color)';
-      
-      // Make folders interactive
-      Object.values(folderElements).forEach(folder => {
-        folder.style.cursor = 'pointer';
-      });
-    }
-  }, 50);
-}
-
-// Modal Logic
-function openModal(category) {
-  if (!isCleaned) return; // Only open after cleanup
-  
-  const categoryNames = {
-    docs: '📄 Documents',
-    images: '🖼️ Images',
-    projects: '💻 Projects',
-    others: '📦 Others'
-  };
-  
-  modalTitle.textContent = categoryNames[category];
-  modalFileList.innerHTML = '';
-  
-  const files = folderContents[category];
-  if (files.length === 0) {
-    modalFileList.innerHTML = '<li>ファイルがありません</li>';
-  } else {
-    // Dynamic grouping logic based on AI subfolder judgment
-    const finalGroups = {};
-    let ungrouped = [];
-
-    files.forEach(file => {
-      if (file.subfolder) {
-        if (!finalGroups[file.subfolder]) finalGroups[file.subfolder] = [];
-        finalGroups[file.subfolder].push(file);
-      } else {
-        ungrouped.push(file);
-      }
-    });
-
-    // Render grouped folders (AI generated subfolders)
-    for (const [subfolderName, groupFiles] of Object.entries(finalGroups)) {
-      const header = document.createElement('div');
-      header.className = 'sub-folder-header';
-      header.innerHTML = `<img src="https://cdn-icons-png.flaticon.com/512/716/716665.png" alt="folder"> ${subfolderName} (${groupFiles.length}ファイル)`;
-      modalFileList.appendChild(header);
-
-      const subList = document.createElement('ul');
-      subList.className = 'sub-folder-list';
-      groupFiles.forEach(file => {
-        const li = document.createElement('li');
-        li.innerHTML = `<img src="${file.icon}" alt="icon"> ${file.name}`;
-        subList.appendChild(li);
-      });
-      modalFileList.appendChild(subList);
-    }
-    
-    // Render remaining individual files
-    ungrouped.forEach(file => {
-      const li = document.createElement('li');
-      li.innerHTML = `<img src="${file.icon}" alt="icon"> ${file.name}`;
-      modalFileList.appendChild(li);
-    });
+  text = text.trim();
+  if (text.startsWith('```')) {
+    text = text.replace(/^```[a-zA-Z0-9]*\n/, '').replace(/\n```$/, '');
   }
   
-  modal.classList.add('visible');
+  return text;
 }
 
-document.getElementById('folder-docs').addEventListener('click', () => openModal('docs'));
-document.getElementById('folder-images').addEventListener('click', () => openModal('images'));
-document.getElementById('folder-projects').addEventListener('click', () => openModal('projects'));
-document.getElementById('folder-others').addEventListener('click', () => openModal('others'));
-
-closeModalBtn.addEventListener('click', () => modal.classList.remove('visible'));
-modal.addEventListener('click', (e) => {
-  if (e.target === modal) modal.classList.remove('visible');
-});
+function parseGroqWaitSeconds(msg) {
+  const minSec = msg.match(/try again in (\d+)m(\d+\.?\d*)s/i);
+  if (minSec) return parseInt(minSec[1]) * 60 + parseFloat(minSec[2]);
+  const secOnly = msg.match(/try again in (\d+\.?\d*)s/i);
+  if (secOnly) return parseFloat(secOnly[1]);
+  return 15;
+}
