@@ -1,101 +1,75 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Smart Desktop Cleaner</title>
-  </head>
-  <body>
-    <div id="app">
-      <div class="dashboard glass-panel">
-        <div class="dashboard-header">
-          <h1>Smart Desktop</h1>
-          <p>AI-Powered Workspace Optimizer</p>
-        </div>
-        
-        <div class="score-cards">
-          <div class="score-card" id="clutter-card">
-            <div class="score-info">
-              <h3>デスクトップの散らかり度</h3>
-            </div>
-            <div class="score-value bad" id="clutter-score">98<span>%</span></div>
-          </div>
-          
-          <div class="score-card" id="load-card">
-            <div class="score-info">
-              <h3>PC負荷スコア</h3>
-            </div>
-            <div class="score-value bad" id="load-score">85<span>%</span></div>
-          </div>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Desktop Cleaner - AI File Organizer</title>
+</head>
+<body>
+  <!-- 中断時の再開案内バナー -->
+  <div id="resume-banner" class="resume-banner hidden">
+    <span class="banner-text">⏳ 前回の整理処理が途中で中断されました（残り <span id="remaining-count">0</span> ファイル）。</span>
+    <div class="banner-actions">
+      <button id="resume-btn" class="resume-btn-action">続きから再開</button>
+      <button id="clear-resume-btn" class="clear-resume-btn">クリア</button>
+    </div>
+  </div>
 
-          <div class="score-card" id="time-card">
-            <div class="score-info">
-              <h3>ファイル探索時間（推定）</h3>
-            </div>
-            <div class="score-value bad" id="time-score">45<span>秒/回</span></div>
-          </div>
-        </div>
+  <div id="app">
+    <!-- コントロールパネル (左側) -->
+    <div class="dashboard glass-panel">
+      <div class="dashboard-header">
+        <h1>Smart Desktop Cleaner</h1>
+        <p>AI-Powered Directory Organizer</p>
+      </div>
 
-        <div class="api-key-container">
-          <input type="password" id="api-key-input" placeholder="Groq API Key (空欄でデモモード)" class="api-input">
-          <a href="https://console.groq.com/keys" target="_blank" class="api-help">取得方法 (空欄なら設定不要で動きます)</a>
-        </div>
+      <!-- APIキー入力 -->
+      <div class="api-key-container">
+        <input type="password" id="api-key-input" placeholder="Groq API Key (空欄でデモモード)" class="api-input">
+        <a href="https://console.groq.com/keys" target="_blank" class="api-help">取得方法 (空欄なら設定不要で動きます)</a>
+      </div>
 
-        <div class="folder-picker-container">
-          <label for="folder-input" class="folder-btn">
-            📁 対象フォルダを選択
-          </label>
+      <!-- ファイル選択・ドロップエリア -->
+      <div class="file-picker-container">
+        <div id="drop-zone" class="drop-zone">
+          <span>📁 フォルダを選択して整理する</span>
+          <label for="folder-input" class="folder-btn">フォルダを選択</label>
           <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
-          <p id="folder-status">フォルダを選択して開始</p>
         </div>
+        <p id="file-status">ファイルが読み込まれていません</p>
+      </div>
 
-        <button id="cleanup-btn" class="cleanup-btn" disabled>
-          ✨ Auto Clean Up
+      <!-- ファイル整理アクション -->
+      <div class="action-buttons">
+        <button id="clean-btn" class="clean-btn" disabled>
+          ⚡ Smart Clean
         </button>
       </div>
+    </div>
 
-      <div class="desktop-area glass-panel">
-        <!-- AI Loading Overlay -->
-        <div id="ai-loading" class="ai-loading-overlay">
-          <div class="spinner"></div>
-          <p>🤖 AIがファイルの意味を分析中...</p>
-        </div>
+    <!-- プレビュー＆アニメーションボード (右側) -->
+    <div class="preview-area glass-panel">
+      <!-- AI分析中・整理中のローディングオーバーレイ -->
+      <div id="ai-loading" class="ai-loading-overlay">
+        <div class="spinner"></div>
+        <p id="loading-text">🤖 AIがファイルを分析中...</p>
+      </div>
 
-        <div class="icons-container" id="desktop-icons"></div>
-        <div class="smart-folders" id="smart-folders">
-          <div class="smart-folder" id="folder-docs">
-            <img src="https://cdn-icons-png.flaticon.com/512/3767/3767084.png" alt="Documents">
-            <span>Documents</span>
-          </div>
-          <div class="smart-folder" id="folder-images">
-            <img src="https://cdn-icons-png.flaticon.com/512/3342/3342137.png" alt="Images">
-            <span>Images</span>
-          </div>
-          <div class="smart-folder" id="folder-projects">
-            <img src="https://cdn-icons-png.flaticon.com/512/716/716665.png" alt="Projects">
-            <span>Projects</span>
-          </div>
-          <div class="smart-folder" id="folder-others">
-            <img src="https://cdn-icons-png.flaticon.com/512/709/709699.png" alt="Others">
-            <span>Others</span>
-          </div>
+      <div class="preview-header">
+        <h2>Organizing Board</h2>
+        <span id="progress-text"></span>
+      </div>
+
+      <!-- ドラッグされるファイル群を描画するステージ -->
+      <div id="desktop-stage" class="desktop-stage">
+        <!-- 初期状態のガイドテキスト -->
+        <div id="empty-state" class="empty-state">
+          <p>フォルダを読み込むと、ここにファイルが配置され、AIによる自動フォルダ分けのアニメーションが開始されます。</p>
         </div>
       </div>
     </div>
+  </div>
 
-    <!-- Folder Contents Modal -->
-    <div id="folder-modal" class="modal-overlay">
-      <div class="modal-content glass-panel">
-        <div class="modal-header">
-          <h2 id="modal-title">Folder Name</h2>
-          <button id="close-modal" class="close-btn">&times;</button>
-        </div>
-        <ul id="modal-file-list" class="file-list">
-          <!-- Files will be injected here -->
-        </ul>
-      </div>
-    </div>
-
-    <script type="module" src="/src/main.js"></script>
-  </body>
+  <script type="module" src="/src/main.js"></script>
+</body>
 </html>
