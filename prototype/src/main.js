@@ -15,6 +15,7 @@ const loadingText = document.getElementById('loading-text');
 const beforeText = document.getElementById('before-text');
 const afterText = document.getElementById('after-text');
 const presetBtns = document.querySelectorAll('.preset-btn');
+const desktopAppBanner = document.getElementById('desktop-app-banner');
 
 // 状態管理
 const isElectron = typeof window.electronAPI !== 'undefined';
@@ -26,6 +27,11 @@ let processedContent = '';     // AI処理後の結果（After）
 let organizeMapping = null;   // AIが決めたフォルダ振り分け設定 [ { filename, folder } ]
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Electronアプリ環境では警告バナーとインストールリンクを隠す
+if (isElectron && desktopAppBanner) {
+  desktopAppBanner.classList.add('hidden');
+}
 
 // ── ファイルリスト（エクスプローラー）の描画 ────────────────────
 function renderFileList() {
